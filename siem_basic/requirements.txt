@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+tzdata
+bcrypt
+PyJWT
+python-dotenv

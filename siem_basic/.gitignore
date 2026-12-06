@@ -1,0 +1,13 @@
+# Secrets - never upload these
+.env
+
+# Data and generated files
+database/
+backups/
+alerts.jsonl
+alerts.jsonl.tmp
+
+# Python
+venv/
+.venv/
+__pycache__/
