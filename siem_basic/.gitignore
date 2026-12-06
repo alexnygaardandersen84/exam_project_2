@@ -6,6 +6,7 @@ database/
 backups/
 alerts.jsonl
 alerts.jsonl.tmp
+logs/
 
 # Python
 venv/
