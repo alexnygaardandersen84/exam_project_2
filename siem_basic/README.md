@@ -90,6 +90,102 @@ Reglerne i `automation/rules/`:
 | `same_ip_in_several_logs.sql` | Samme IP i flere forskellige logfiler |
 | `api_failed_logins.sql` | Samme IP med 3 eller flere mislykkede API-logins |
 
+
+## Test API'et i Swagger (`/docs`)
+
+1. Start API'et og åbn http://127.0.0.1:8000/docs i browseren.
+2. Find `POST /login`, tryk **Try it out**, og skriv i feltet **Request body**:
+   ```json
+   {"username": "alex", "password": "dit password"}
+   ```
+3. Tryk **Execute**. Under **Response body** står der et `access_token`. Kopiér teksten uden anførselstegn.
+4. Tryk **Authorize** (grøn knap øverst til højre), indsæt token i feltet **Value** (uden ordet `Bearer`), tryk **Authorize** og så **Close**.
+5. Find `GET /logs`, tryk **Try it out**, skriv fx `404` i feltet `status`, og tryk **Execute**.
+   Svaret viser alle logs med statuskode 404.
+6. Prøv også `GET /alerts`. Er listen tom, har `monitor.sh` ikke kørt endnu.
+
+Et forkert password giver `401 Wrong username or password`. Uden **Authorize** giver `/logs` og `/alerts` `403 Not authenticated`.
+
+## Test API'et i Postman
+
+1. Lav en ny request. Vælg `POST` og skriv `http://127.0.0.1:8000/login`.
+2. Gå til fanen **Body**, vælg **raw**, vælg **JSON** i rullemenuen, og skriv:
+   ```json
+   {"username": "alex", "password": "dit password"}
+   ```
+3. Tryk **Send**. Svaret indeholder et `access_token`. Kopiér teksten uden anførselstegn.
+4. Lav en ny request. Vælg `GET` og skriv `http://127.0.0.1:8000/logs?status=404`.
+5. Gå til fanen **Authorization**, vælg **Bearer Token**, og indsæt token i feltet **Token**.
+6. Tryk **Send**. Svaret viser alle logs med statuskode 404.
+
+Tokenet gælder i 30 minutter. Derefter skal du logge ind igen og indsætte et nyt token.
+
+
+## Flere eksempler i Postman:
+
+Lav en ny request. Vælg `GET`, skriv adressen i tabellen, sæt **Authorization** til **Bearer Token** og tryk **Send**.
+Filtre skrives efter `?` og samles med `&`. Et filter der ikke er med, bruges ikke.
+
+### Logs
+
+| Adresse | Hvad den viser |
+|---|---|
+| `http://127.0.0.1:8000/logs` | De 100 nyeste logs (uden filter) |
+| `http://127.0.0.1:8000/logs?status=404` | Web-requests med statuskode 404 |
+| `http://127.0.0.1:8000/logs?outcome=failure` | Alt der slog fejl (fx mislykkede logins og 4xx/5xx) |
+| `http://127.0.0.1:8000/logs?ip=203.0.113.77` | Alt fra én IP-adresse |
+| `http://127.0.0.1:8000/logs?username=root` | Alt om brugeren `root` |
+| `http://127.0.0.1:8000/logs?event=login` | Alle logins (SSH) |
+| `http://127.0.0.1:8000/logs?event=sudo` | Alle `sudo`-kommandoer |
+| `http://127.0.0.1:8000/logs?program=sshd` | Alt der kommer fra programmet `sshd` |
+| `http://127.0.0.1:8000/logs?port=40122` | Alt med porten 40122 |
+| `http://127.0.0.1:8000/logs?pid=2201` | Alt fra processen med id 2201 |
+| `http://127.0.0.1:8000/logs?method=POST` | Web-requests med metoden POST |
+| `http://127.0.0.1:8000/logs?path=/.env` | Requests til stien `/.env` |
+| `http://127.0.0.1:8000/logs?source=common_log_format` | Kun logs fra Apache access-loggen |
+| `http://127.0.0.1:8000/logs?source=rsyslog_file_format` | Kun syslog |
+| `http://127.0.0.1:8000/logs?log_type=web_access` | Alle web-logs |
+| `http://127.0.0.1:8000/logs?severity=error` | Logs som selv har niveauet `error` |
+| `http://127.0.0.1:8000/logs?search=Failed password` | Logs hvor teksten står et sted i den oprindelige linje |
+
+### Flere filtre på én gang
+
+Filtrene samles med `&`, og logs skal passe til dem alle.
+
+| Adresse | Hvad den viser |
+|---|---|
+| `http://127.0.0.1:8000/logs?ip=198.51.100.44&status=401` | Mislykkede web-logins fra én IP |
+| `http://127.0.0.1:8000/logs?event=login&outcome=failure` | Mislykkede SSH-logins |
+| `http://127.0.0.1:8000/logs?program=sshd&username=root&outcome=failure` | Mislykkede SSH-logins for `root` |
+
+### Tid og sider
+
+| Adresse | Hvad den viser |
+|---|---|
+| `http://127.0.0.1:8000/logs?since=2026-01-15&until=2026-01-16` | Logs fra den 15. januar 2026 (tiderne i databasen er UTC) |
+| `http://127.0.0.1:8000/logs?limit=5` | Kun de 5 nyeste logs |
+| `http://127.0.0.1:8000/logs?limit=5&offset=5` | De næste 5 (side 2). `limit` kan være fra 1 til 1000 |
+
+Svaret har altid `total` (hvor mange logs der passer), `limit`, `offset` og listen `logs`.
+
+### Én log
+
+| Adresse | Hvad den viser |
+|---|---|
+| `http://127.0.0.1:8000/logs/1` | Log nummer 1. Alerts peger på id'er (`log_ids`), som kan slås op her |
+
+### Alerts - Husk at kør monitor.sh først
+
+| Adresse | Hvad den viser |
+|---|---|
+| `http://127.0.0.1:8000/alerts` | Alle alerts fra `monitor.sh` |
+| `http://127.0.0.1:8000/alerts?severity=high` | Kun alerts med alvorlighed `high` (også `medium` og `low`) |
+| `http://127.0.0.1:8000/alerts?rule=web_reconnaissance` | Kun én regel. De andre regler er `access_denied`, `repeated_failed_logins`, `same_ip_in_several_logs` og `api_failed_logins` |
+| `http://127.0.0.1:8000/alerts?ip=203.0.113.77` | Alle alerts for én IP |
+
+En tom liste (`"total": 0`) i `/alerts` betyder, at `monitor.sh` ikke har kørt (den er til Linux), eller at ingen regel har fundet noget.
+
+
 ## Backup (Linux)
 
 ```bash
