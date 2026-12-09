@@ -6,7 +6,7 @@ Lav en venv og installer:
 
 ```bash
 python -m venv venv
-# Windows: venv\Scripts\activate      Linux: source venv/bin/activate
+# Windows: venv\Scripts\activate or source venv/Scripts/activate      Linux: source venv/bin/activate
 python -m pip install -r requirements.txt
 python -m api.create_env
 python -m api.create_user alex admin
@@ -43,11 +43,14 @@ Formater som parseren kan læse nu: `common_log_format` (Apache access), `apache
 
 ## API'et
 
-API'et skal fortsat køre i den første terminal. Postman eller Swagger: http://127.0.0.1:8000/docs
+API'et skal fortsat køre i den første terminal. 
+
+Postman eller Swagger: http://127.0.0.1:8000/docs
 
 **Log ind først.** Alle endpoints undtagen `/` og `/login` kræver et token.
 `POST /login` med `{"username": "alex", "password": "..."}` giver et `access_token` (gælder 30 minutter).
-I Swagger: tryk **Authorize** og indsæt token. I Postman: Authorization → Bearer Token.
+I Swagger: tryk **Authorize** og indsæt token. 
+I Postman: Authorization → Bearer Token.
 
 | Endpoint | Adgang | Hvad |
 |---|---|---|

@@ -100,4 +100,90 @@ def login(data: Login, request: Request):
     # The same answer for "no such user" and "wrong password".
     # Then an attacker cannot use the answer to find out which usernames exist.
     if user is None or not verify_password(data.password, user["password_hash"]):
-        save_login(ip, data.username, "failure")       # saved in the database, so the
+        save_login(ip, data.username, "failure")       # saved in the database, so the rules can see it
+        # 401 = Unauthorized. FastAPI sends this answer and stops the function here
+        raise HTTPException(status_code=401, detail="Wrong username or password")
+    # If we get here, the username and the password were right
+    save_login(ip, data.username, "success")
+    # The token is made from the username and the role. "bearer" is the type of token.
+    return {"access_token": make_token(user["username"], user["role"]), "token_type": "bearer"}
+
+
+# GET /logs: the logs, with filters. Only a user with a token (viewer or admin) can call it.
+# limit and offset = pagination. We never send all logs at once.
+# Query(100, ge=1, le=1000) = default 100, FastAPI refuses values under 1 or over 1000
+# str = "" and int = 0 mean "no filter". They become query parameters, for example /logs?status=404
+# user=Depends(viewer_access) runs viewer_access first. No token or a wrong token stops the call before this function starts.
+@app.get("/logs")
+def logs(source: str = "", log_type: str = "", username: str = "", ip: str = "",
+         event: str = "", outcome: str = "", severity: str = "", search: str = "",
+         method: str = "", path: str = "", program: str = "",
+         status: int = 0, port: int = 0, pid: int = 0,
+         since: str = "", until: str = "",
+         limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
+         user=Depends(viewer_access)):
+    # Collect the filters in one dictionary. .strip() removes spaces at the start and the end.
+    # The numbers (status, port, pid) are not text, so they have no .strip()
+    filters = {"source": source.strip(), "log_type": log_type.strip(),
+               "username": username.strip(), "ip": ip.strip(), "event": event.strip(),
+               "outcome": outcome.strip(), "severity": severity.strip(), "search": search.strip(),
+               "method": method.strip(), "path": path.strip(), "program": program.strip(),
+               "status": status, "port": port, "pid": pid,
+               "since": since.strip(), "until": until.strip()}
+    try:
+        # get_logs (database.py) gives back the list of logs and how many match in total
+        found, total = get_logs(filters, limit, offset)
+    except sqlite3.Error:
+        # HTTPException - FastAPI's HTTP exception class
+        # 503 - Service Unavailable
+        raise HTTPException(status_code=503, detail="Database unavailable. Run parser.py first.")
+    return {"total": total, "limit": limit, "offset": offset, "logs": found}
+
+
+# GET /logs/{log_id}: ONE log. The alerts point to logs with these ids.
+# log_id: int - FastAPI turns the text in the URL into a number, and answers 422 if it is not a number
+@app.get("/logs/{log_id}")
+def one_log(log_id: int, user=Depends(viewer_access)):
+    try:
+        log = get_log(log_id)
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Database unavailable. Run parser.py first.")
+    # get_log gives None when no log has that id. 404 = Not Found
+    if log is None:
+        raise HTTPException(status_code=404, detail="Log not found")
+    return log
+
+
+# GET /alerts: the alerts that monitor.sh found.
+# Alerts are written by monitor.sh, one JSON alert on every line in alerts.jsonl
+@app.get("/alerts")
+def alerts(severity: str = "", rule: str = "", ip: str = "",
+           limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
+           user=Depends(viewer_access)):
+    found = []
+    # No file yet just means monitor.sh has not run yet - that is not an error
+    if ALERT_FILE.exists():
+        with open(ALERT_FILE, encoding="utf-8") as file:
+            # One alert per line
+            for line in file:
+                try:
+                    alert = json.loads(line)
+                except ValueError:
+                    continue                    # skip a broken line instead of crashing
+                # An alert must be a dictionary (a JSON object), otherwise skip the line
+                if not isinstance(alert, dict):
+                    continue
+                # Only keep the alerts that match the filters we got. A filter that is "" is not used.
+                if severity and alert.get("severity", "").lower() != severity.lower():
+                    continue
+                if rule and alert.get("rule") != rule:
+                    continue
+                if ip and alert.get("ip") != ip:
+                    continue
+                found.append(alert)
+
+    # Newest first. Alerts without last_seen get "" and end up last.
+    found.sort(key=lambda alert: alert.get("last_seen", ""), reverse=True)
+    # [offset:offset + limit] = only the part of the list that was asked for (pagination)
+    return {"total": len(found), "limit": limit, "offset": offset,
+            "alerts": found[offset:offset + limit]}
