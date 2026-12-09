@@ -6,9 +6,19 @@ database/
 backups/
 alerts.jsonl
 alerts.jsonl.tmp
-logs/
 
 # Python
 venv/
 .venv/
 __pycache__/
+
+#Logs
+logs/Apache access.log.txt
+logs/Apache error.log.txt
+logs/Debian auth.log.txt
+
+#Documentation
+Documentation/SIEM code documentation.md
+Documentation/SIEM learning.md
+Documentation/SIEM report reference.md
+

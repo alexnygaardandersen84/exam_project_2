@@ -5,6 +5,7 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer
 
 from api.config import JWT_SECRET, TOKEN_MINUTES
+from api.users import ROLES
 
 """
 Login tokens (JWT) and access control for the API.
@@ -21,9 +22,15 @@ How it works:
 bearer = HTTPBearer()
 
 
+# Makes a token for a user who has logged in
 def make_token(username, role):
     now = datetime.now(timezone.utc)
+    # The data inside the token:
+    #   sub = who the token is for (the username)    role = the role of the user
+    #   iat = when the token was made                exp = when the token stops working
+    # (sub, iat and exp are the standard names for these in a JWT, see RFC 7519)
     data = {"sub": username, "role": role, "iat": now, "exp": now + timedelta(minutes=TOKEN_MINUTES)}
+    # encode signs the data with JWT_SECRET and gives back the token as text
     return jwt.encode(data, JWT_SECRET, algorithm="HS256")
 
 
@@ -34,20 +41,25 @@ def read_token(credentials):
         # algorithms=[...] is important: we only accept the algorithm we use ourselves
         return jwt.decode(credentials.credentials, JWT_SECRET, algorithms=["HS256"])
     except jwt.PyJWTError:
+        # Wrong signature, changed data, expired, or not a token at all. 401 = Unauthorized
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 # Used on endpoints that viewer AND admin may use
+# Depends(bearer) makes FastAPI read the token from the Authorization header before this runs
 def viewer_access(credentials=Depends(bearer)):
     user = read_token(credentials)
-    if user.get("role") not in ("viewer", "admin"):
+    # The role in the token must be one of the roles we know (viewer or admin)
+    if user.get("role") not in ROLES:
         raise HTTPException(status_code=403, detail="No access")
     return user
 
 
 # Used on endpoints that only admin may use. 403 = we know who you are, but you are not allowed.
+# No endpoint uses this at the moment.
 def admin_access(credentials=Depends(bearer)):
     user = read_token(credentials)
+    # Only the role admin gets through
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
     return user

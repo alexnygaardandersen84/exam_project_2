@@ -8,7 +8,7 @@ Lav en venv og installer:
 python -m venv venv
 # Windows: venv\Scripts\activate      Linux: source venv/bin/activate
 python -m pip install -r requirements.txt
-python -m api.make_env
+python -m api.create_env
 python -m api.create_user alex admin
 python -m parsing.parser
 python -m uvicorn api.api:app --host 127.0.0.1 --port 8000
@@ -18,16 +18,30 @@ python -m uvicorn api.api:app --host 127.0.0.1 --port 8000
 (mappenavn.filnavn uden `.py`). Knappen "Run Python File" i VS Code virker ikke på filerne i `parsing/` og `api/`,
 fordi filerne importerer hinanden via mappenavnene.
 
-`api/make_env.py` laver filen `.env` med to hemmelige nøgler (kun første gang). `api/create_user.py` laver en bruger til API'et
+`api/create_env.py` laver filen `.env` med to hemmelige nøgler (kun første gang). `api/create_user.py` laver en bruger til API'et
 og spørger efter et password (mindst 12 tegn). Lav gerne også en `viewer`: `python -m api.create_user anna viewer`.
 
-**Arbejder du på to computere (Windows + VM)?** Så skal begge bruge den SAMME `.env`. Ellers kan en bruger lavet på den ene
+**Arbejder du på to computere?** Så skal begge bruge den SAMME `.env`. Ellers kan en bruger lavet på den ene
 ikke logge ind på den anden. `.env` må aldrig på GitHub.
 
-**Har du en gammel `database/database.db`? Slet den først.** Strukturen til logs er ændret. (Tabellen `users` oprettes automatisk.)
+**Har du en gammel `database/database.db`? Slet den først.** Strukturen til logs er ændret (der er kommet nye felter), og tabellen `rejected_lines` findes ikke mere. (Tabellen `users` oprettes automatisk, men du skal lave brugeren igen.)
 
-Parseren finder selv formatet på hver fil i `logs/`. Linjer der ikke passer, gemmes i tabellen
-`rejected_lines`. Kører man `parsing/parser.py` igen, laves der ikke dubletter.
+## Sådan læser parseren logfilerne
+
+Parseren tjekker hver linje i `logs/` mod formaterne i `formats.py`. Den første format-funktion der passer til linjen, bestemmer linjens format.
+
+En fil bliver kun gemt, hvis **alle** linjer har det samme format:
+
+- Passer en linje til intet format, eller er formaterne blandet, afvises hele filen. Der gemmes ingenting fra den.
+- De linjer der viser hvorfor, skrives kun på skærmen (højst 20). De gemmes ikke i databasen.
+- Passer alle linjer til samme format, gemmes alle linjerne som rækker i tabellen `logs`.
+
+Kører man `parsing/parser.py` igen, laves der ikke dubletter.
+Kun én fil: `python -m parsing.parser logs/auth.log.txt`
+
+Formater som parseren kan læse nu: `common_log_format` (Apache access), `apache_error` (Apache error) og `rsyslog_file_format` (syslog, begge rsyslog-tidsformater).
+
+## API'et
 
 API'et skal fortsat køre i den første terminal. Postman eller Swagger: http://127.0.0.1:8000/docs
 
@@ -38,10 +52,9 @@ I Swagger: tryk **Authorize** og indsæt token. I Postman: Authorization → Bea
 | Endpoint | Adgang | Hvad |
 |---|---|---|
 | `POST /login` | åben | Brugernavn + password giver et token |
-| `GET /logs` | viewer, admin | Logs. Filtre: `source`, `log_type`, `username`, `ip`, `event`, `outcome`, `search`, `since`, `until`, `limit`, `offset` |
+| `GET /logs` | viewer, admin | Logs. Filtre: `source`, `log_type`, `ip`, `username`, `event`, `outcome`, `severity`, `method`, `path`, `status`, `program`, `port`, `pid`, `search`, `since`, `until`, `limit`, `offset` |
 | `GET /logs/{id}` | viewer, admin | Én log (alerts peger på disse id'er) |
 | `GET /alerts` | viewer, admin | Alerts fra `monitor.sh`. Filtre: `severity`, `rule`, `ip` |
-| `GET /rejected` | kun admin | Linjer der ikke passede til formatet |
 
 Postman: Import → Link → `http://127.0.0.1:8000/openapi.json`
 
@@ -56,11 +69,23 @@ Ctrl+Z pauser den kun. Du skal trykke Ctrl+C for at stoppe den i baggrunden.
 Hvis du har trykket Ctrl+Z, så skal du skrive `jobs` i terminalen, og `kill %1` hvor 1 indikerer nummeret på jobbet som du kan se i jobs. 
 Du kan også gå tilbage til jobbet med `fg %1` og så trykke Ctrl+C. 
 
-Scriptet tjekker `logs/` hvert 30. sekund. Hvis noget er ændret, kører det parseren og alle regler i `automation/rules/`,
+sqlite3 og jq er ikke pip pakker og derfor skal de installeres på operativ systemet.
+
+Scriptet tjekker `logs/` hvert 30. sekund. Hvis noget er ændret, kører det parseren. Reglerne i `automation/rules/` kører hver gang (også fordi API'et gemmer login-forsøg direkte i databasen),
 gemmer alerts i `alerts.jsonl` og skriver dem på skærmen. Stop med Ctrl+C (ikke Ctrl+Z).
 
 Hver alert har: `rule`, `severity` (high/medium/low), `reason` (hvorfor den blev flaget), `action` (hvad man bør gøre),
-`ip`, `count`, `first_seen`, `last_seen` (UTC), `log_ids` (se dem med `GET /logs/{id}`) og `locations` (fil:linje).
+`ip`, `count`, `first_seen`, `last_seen` (UTC), `log_ids` (se dem med `GET /logs/{id}`) og `locations` (fil:linje, ikke i `api_failed_logins`, for API-rækker kommer ikke fra en fil).
+
+Reglerne i `automation/rules/`:
+
+| Regel | Hvad den finder |
+|---|---|
+| `repeated_failed_logins.sql` | Samme IP med flere mislykkede logins i logfilerne |
+| `access_denied.sql` | Samme IP med flere afviste adgange (`access_denied`, status 401 eller 403) |
+| `web_reconnaissance.sql` | IP'er der prøver kendte følsomme stier (fx `/.env`, `/wp-login.php`, `/.git/config`) |
+| `same_ip_in_several_logs.sql` | Samme IP i flere forskellige logfiler |
+| `api_failed_logins.sql` | Samme IP med 3 eller flere mislykkede API-logins |
 
 ## Backup (Linux)
 
@@ -87,7 +112,7 @@ siem_basic/
 ├── parsing/                 fra logfil til database
 │   ├── formats.py
 │   ├── log_time.py
-│   ├── normalized.py
+│   ├── schema.py
 │   ├── parser.py
 │   └── database.py
 │
@@ -98,7 +123,7 @@ siem_basic/
 │   ├── users.py
 │   ├── create_user.py
 │   ├── config.py
-│   └── make_env.py
+│   └── create_env.py
 │
 └── automation/              Bash-automatisering og regler
     ├── monitor.sh
@@ -110,19 +135,64 @@ siem_basic/
 |---|---|
 | `parsing/formats.py` | Kun logformater. Én funktion pr. format, som finder felterne i en linje |
 | `parsing/log_time.py` | Alt om tid: år, tidszone, sommer-/vintertid. Gemmer altid UTC |
-| `parsing/normalized.py` | Omsætter felterne til vores skema (`outcome`, `log_type` osv.) |
-| `parsing/parser.py` | Hovedfilen: finder format, læser linjer, gemmer i databasen |
-| `parsing/database.py` | SQLite: gem og hent (bruges også af `api/`) |
+| `parsing/schema.py` | Vores skema (følger ECS) skrevet ét sted, og omsætningen fra et formats felter til skemaet (`outcome`, `log_type` osv.) |
+| `parsing/parser.py` | Hovedfilen: tjekker hver linje mod formaterne, afviser filer med blandede formater, gemmer rækkerne i databasen |
+| `parsing/database.py` | SQLite: laver tabellerne (felterne kommer fra `schema.py`), gem og hent (bruges også af `api/`) |
 | `api/api.py` | Viser logs og alerts. Login og adgangskontrol |
 | `api/auth.py` | Login-token (JWT) og roller (viewer / admin) |
 | `api/passwords.py` | Hashing af passwords: bcrypt + salt + pepper |
 | `api/users.py` | Gemmer og henter API-brugere |
 | `api/create_user.py` | Opretter en API-bruger i terminalen |
 | `api/config.py` | Læser de hemmelige nøgler (`PEPPER`, `JWT_SECRET`) fra `.env` |
-| `api/make_env.py` | Laver `.env` med tilfældige nøgler |
+| `api/create_env.py` | Laver `.env` med tilfældige nøgler |
 | `automation/backup.sh` | Backup, kontrol og gendannelse |
 | `automation/rules/*.sql` | Detektionsregler. Hver regel er ét spørgsmål til databasen |
-| `automation/monitor.sh` | Kører parser og regler automatisk og skriver alerts på skærmen (alvorlighed, årsag, fil:linje, handling) |
+| `automation/monitor.sh` | Kører parser (når logs er ændret) og regler automatisk og skriver alerts på skærmen (alvorlighed, årsag, fil:linje, handling) |
+
+## Overvågning af API-login
+
+API'et gemmer hvert loginforsøg (lykkedes / mislykkedes, IP og brugernavn) som en række i databasen (`event` = `api_login`),
+og reglen `automation/rules/api_failed_logins.sql` giver en alert når samme IP har 3 eller flere mislykkede API-logins.
+`monitor.sh` kører reglerne hver gang, så du behøver ikke gøre andet.
+
+Test: lav 3 forkerte logins på `POST /login` (fx i Swagger), vent op til 30 sekunder (eller kør `./automation/monitor.sh --once`),
+og se alerten med `GET /alerts?rule=api_failed_logins`. Lokalt er IP'en altid `127.0.0.1`.
+
+## Vores felter og ECS
+
+Vores skema følger ECS (Elastic Common Schema). Skemaet står i `parsing/schema.py`.
+
+| Vores felt | ECS |
+|---|---|
+| `timestamp` | `@timestamp` |
+| `timezone` | `event.timezone` |
+| `ingest_time` | `event.ingested` |
+| `source` | `event.dataset` |
+| `log_type` | `event.category` |
+| `ip` | `source.ip` |
+| `username` | `user.name` |
+| `host` | `host.name` |
+| `event` | `event.action` |
+| `outcome` | `event.outcome` (`success`, `failure`, `unknown`) |
+| `severity` | `log.level` |
+| `port` | `source.port` |
+| `method` | `http.request.method` |
+| `path` | `url.path` |
+| `protocol` | `http.version` |
+| `status` | `http.response.status_code` |
+| `referer` | `http.request.referrer` |
+| `user_agent` | `user_agent.original` |
+| `program` | `process.name` |
+| `pid` | `process.pid` |
+| `command` | `process.command_line` |
+| `message` | `message` |
+| `source_file`, `line_number` | `log.file.path`, `log.origin.file.line` |
+| `line_hash` | `event.hash` |
+| `raw_log` | `event.original` |
+
+`time_source`, `extra` og `schema_version` er vores egne felter. Et felt der ikke har en værdi i en linje, er tomt (`""`) eller `0` for tal.
+
+`outcome` følger statuskoderne: 2xx er `success`, 4xx og 5xx er `failure`, og 1xx og 3xx er `unknown` (ECS har kun `success`, `failure` og `unknown`).
 
 ## Sådan udvider du
 
@@ -132,8 +202,11 @@ siem_basic/
 
 ## Kendte begrænsninger
 
+- Parseren kan kun læse de tre formater ovenfor. Andre formater (fx Apache 2.2 fejllinjer, Apache med eget `LogFormat` og andre syslog-opsætninger) afvises, og hele filen afvises, hvis den indeholder en linje i et format parseren ikke kender.
+- Reglen `api_failed_logins` tæller alle mislykkede API-logins i databasen og bruger ikke et tidsvindue (fx 3 på 5 minutter). API-logins ligger i samme database som logs og brugere, så en angriber med adgang til `database.db` kan rette i dem (en egen `users.db` er fremtidigt arbejde).
 - Syslog har hverken år eller tidszone. Vi antager dansk tid og gætter året (`time_source` viser det).
-- Parseren læser filerne forfra hver gang (dubletter ignoreres). Ved meget store filer kunne man huske, hvor langt man nåede.
+- Parseren læser filerne forfra hver gang (dubletter ignoreres). Ved meget store filer kunne man huske, hvor langt man nåede. Filen læses også helt ind i hukommelsen, før den gemmes.
 - API'et bruger ikke HTTPS (trafik og tokens sendes i klartekst). I en rigtig bank skal der være TLS.
 - Der er ingen begrænsning på antal loginforsøg (rate limiting), så man kan gætte passwords.
 - Logfilerne selv er ikke beskyttet mod ændring. Det kræver f.eks. en central logserver eller write-once lagring.
+- API'et har to roller, viewer og admin, men i den nuværende version har de samme adgang: alle endpoints kræver et gyldigt token, men ingen endpoints er kun for admin. Rollen admin er forberedt i auth.py (admin_access), så et endpoint senere kan begrænses til administratorer.
