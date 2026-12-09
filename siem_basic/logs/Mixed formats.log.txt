@@ -1,0 +1,5 @@
+192.0.2.15 - - [15/Jan/2026:09:10:40 +0100] "GET / HTTP/1.1" 200 5123
+192.0.2.15 - - [15/Jan/2026:09:10:42 +0100] "GET /products HTTP/1.1" 200 8245
+Jan 15 09:11:03 web01 sshd[2310]: Accepted publickey for admin from 192.0.2.15 port 51004 ssh2
+192.0.2.15 - - [15/Jan/2026:09:11:20 +0100] "GET /contact HTTP/1.1" 200 3011
+this line is not a log line at all

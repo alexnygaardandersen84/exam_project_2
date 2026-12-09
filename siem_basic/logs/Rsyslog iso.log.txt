@@ -1,0 +1,9 @@
+2026-01-15T08:02:11.123456+01:00 web01 sshd[2201]: Failed password for root from 203.0.113.91 port 40122 ssh2
+2026-01-15T08:02:14.502118+01:00 web01 sshd[2201]: Failed password for root from 203.0.113.91 port 40122 ssh2
+2026-01-15T08:02:18.771034+01:00 web01 sshd[2201]: Failed password for invalid user admin from 203.0.113.91 port 40122 ssh2
+2026-01-15T08:02:21.014877+01:00 web01 sshd[2201]: Connection closed by authenticating user root 203.0.113.91 port 40122
+2026-01-15T09:00:03+01:00 web01 sshd[2310]: Accepted publickey for admin from 192.0.2.15 port 51004 ssh2
+2026-01-15T09:00:04+01:00 web01 sshd[2310]: pam_unix(sshd:session): session opened for user admin(uid=1001)
+2026-01-15T09:12:30+01:00 web01 sudo: admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/systemctl status ssh
+2026-01-15T10:00:01+01:00 web01 CRON[2455]: pam_unix(cron:session): session opened for user root(uid=0)
+2026-01-15T10:00:01+01:00 web01 CRON[2455]: pam_unix(cron:session): session closed for user root
