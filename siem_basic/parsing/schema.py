@@ -25,6 +25,7 @@ from parsing.log_time import convert_time
 # ignore case = COLLATE NOCASE (Alex = alex when searching)
 # index       = makes searching on this field fast
 # ECS name    = the field in ECS that matches. An empty ECS name means that ECS has no field for it
+# https://www.elastic.co/docs/reference/ecs
 FIELDS = [
     ("timestamp",      "TEXT",    False, True,  "@timestamp"),             # when it happened (UTC)
     ("timezone",       "TEXT",    False, False, "event.timezone"),         # the zone the log was written in
