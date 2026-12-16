@@ -1,107 +1,99 @@
+from datetime import datetime, timezone
+
 """
-schema.py - OUR schema, written once, and the mapping from a format's own fields to it
+schema.py - defines our minimal ECS-inspired database schema and normalizes logs.
 
-Schema = the one set of fields that every row has, with the same names and the same words
-for every log. Our field names follow the ECS schema (Elastic Common Schema).
-The column "ECS name" below shows which ECS field each of our fields matches.
-database.py builds the table from this list, and api.py uses empty_row() for its own rows,
-so the schema is not written out anywhere else.
+Turns the dictionary returned by a format function in formats.py into a standardized
+row with the exact same field names for every log type.
 
-Mapping = turning what a format found into our schema (normalize() at the bottom).
-Normalization = the whole process: format -> mapping -> a row in the schema.
-
-formats.py       finds the fields in a line      (every format has its own words)
-schema.py        our schema + the mapping        (one set of words for everything)
-
-parser.py adds the file-related fields: ingest_time, source_file, line_number, line_hash, raw_log
+Reference: https://www.elastic.co/docs/reference/ecs
 """
 
-# convert_time turns the time text of a line into a real time in UTC (see log_time.py)
-from parsing.log_time import convert_time
-
-# Every field of a row:  (name, SQL type, ignore case?, index?, ECS name)
-# name        = the name of the field (and the name of the column in the database)
-# SQL type    = TEXT (text) or INTEGER (a whole number)
-# ignore case = COLLATE NOCASE (Alex = alex when searching)
-# index       = makes searching on this field fast
-# ECS name    = the field in ECS that matches. An empty ECS name means that ECS has no field for it
-# https://www.elastic.co/docs/reference/ecs
+# Minimal subset of ECS fields tailored to Apache access, Apache error, and Debian auth:
+#https://www.elastic.co/docs/reference/ecs/ecs-field-reference
+# (column_name, sql_type, create_index)          # Official ECS field name
 FIELDS = [
-    ("timestamp",      "TEXT",    False, True,  "@timestamp"),             # when it happened (UTC)
-    ("timezone",       "TEXT",    False, False, "event.timezone"),         # the zone the log was written in
-    ("time_source",    "TEXT",    False, False, ""),                       # line / assumed_zone / assumed_year ...
-    ("ingest_time",    "TEXT",    False, False, "event.ingested"),         # when WE read the line
-    ("source",         "TEXT",    True,  False, "event.dataset"),          # the log format
-    ("log_type",       "TEXT",    True,  False, "event.category"),         # the kind of log (authentication, web_access ...), from LOG_TYPES
-    ("ip",             "TEXT",    False, True,  "source.ip"),              # the IP address the line is about
-    ("username",       "TEXT",    True,  True,  "user.name"),              # the user in the line
-    ("host",           "TEXT",    False, False, "host.name"),              # the computer that wrote the line
-    ("event",          "TEXT",    True,  True,  "event.action"),           # what happened (login, sudo, http_request ...)
-    ("outcome",        "TEXT",    True,  True,  "event.outcome"),          # success / failure / unknown
-    ("severity",       "TEXT",    False, False, "log.level"),              # the level the log itself had
-    ("port",           "INTEGER", False, False, "source.port"),            # the port that goes with the ip
-    ("method",         "TEXT",    True,  False, "http.request.method"),    # GET, POST ...
-    ("path",           "TEXT",    False, True,  "url.path"),               # the path of the request (/index.html)
-    ("protocol",       "TEXT",    False, False, "http.version"),           # HTTP/1.1
-    ("status",         "INTEGER", False, True,  "http.response.status_code"),   # the HTTP status code (200, 404 ...)
-    ("referer",        "TEXT",    False, False, "http.request.referrer"),  # the page the request came from
-    ("user_agent",     "TEXT",    False, False, "user_agent.original"),    # the browser or program that made the request
-    ("program",        "TEXT",    True,  False, "process.name"),           # sshd, sudo ...
-    ("pid",            "INTEGER", False, False, "process.pid"),            # the process id of the program
-    ("command",        "TEXT",    False, False, "process.command_line"),   # the command that was run (sudo)
-    ("message",        "TEXT",    False, False, "message"),                # a readable summary of the line
-    ("extra",          "TEXT",    False, False, ""),                       # other fields, saved as JSON text
-    ("source_file",    "TEXT",    False, False, "log.file.path"),          # the file the line came from
-    ("line_number",    "INTEGER", False, False, "log.origin.file.line"),   # the line number in that file
-    ("line_hash",      "TEXT",    False, False, "event.hash"),             # SHA-256 of raw_log
-    ("raw_log",        "TEXT",    False, False, "event.original"),         # the line exactly as it was in the file
-    ("schema_version", "INTEGER", False, False, ""),                       # the version of this schema
+    ("timestamp",   "TEXT",    True),            # @timestamp
+    ("ingest_time", "TEXT",    False),           # event.ingested
+    ("source",      "TEXT",    False),           # event.dataset
+    ("log_type",    "TEXT",    False),           # event.category
+    ("ip",          "TEXT",    True),            # source.ip
+    ("username",    "TEXT",    True),            # user.name
+    ("host",        "TEXT",    False),           # host.name
+    ("event",       "TEXT",    True),            # event.action
+    ("outcome",     "TEXT",    True),            # event.outcome
+    ("method",      "TEXT",    False),           # http.request.method
+    ("path",        "TEXT",    True),            # url.path
+    ("status",      "INTEGER", True),            # http.response.status_code
+    ("message",     "TEXT",    False),           # message
+    ("source_file", "TEXT",    False),           # log.file.path
+    ("line_number", "INTEGER", False),           # log.origin.file.line
+    ("line_hash",   "TEXT",    False),           # event.hash
+    ("raw_log",     "TEXT",    False),           # event.original
 ]
 
 
-# An empty row with all the fields. Other files fill in their own values.
-# Text fields are "", numbers are 0, extra is an empty dictionary
+# Creates an empty row with default values (0 for numbers, "" for text)
+# This function is called by database.py or api.py first to make sure that all the fields value are empty
 def empty_row():
     row = {}
-    # Every entry in FIELDS has 5 values. We only need the name and the SQL type,
-    # so _ is used for the three we do not use.
-    for name, sql_type, _, _, _ in FIELDS:
-        # 0 for a number field, "" for a text field
-        row[name] = 0 if sql_type == "INTEGER" else ""
-    # extra is saved as JSON text in the database, but in the row it is a dictionary
-    row["extra"] = {}
-    # The version of the schema. Change it if the fields in FIELDS change.
-    row["schema_version"] = 1
+    for field in FIELDS:
+        name = field[0]
+        sql_type = field[1]
+        if sql_type == "INTEGER":
+            row[name] = 0
+        else:
+            row[name] = ""
     return row
 
+# Maps our event names to official ECS event.category values
+# left side: our own names
+# right side: https://www.elastic.co/docs/reference/ecs/ecs-allowed-values-event-category which are specific categories from ECS 
+LOG_TYPES = {
+    "login": "authentication",          # Login events
+    "http_request": "web",              # Web traffic / HTTP requests
+    "file_not_found": "web",            # Web traffic (404)
+    "access_denied": "iam",             # Identity and Access Management (permissions / denied access)
+    "apache_message": "process",        # Application/server process messages (or "web")
+    "syslog_message": "host",           # Operating system / host-level messages
+}
 
-# The result as written in a line  ->  our outcome word (the ECS words)
-# Anything not in the list becomes "unknown"
+
+
+# Converts a log's timestamp into UTC standard format: YYYY-MM-DD HH:MM:SS
+def format_timestamp(time_text, time_pattern):
+    # Debian auth logs have no year ("Jan 02 02:11:47"), so we add the current year
+    if "%Y" not in time_pattern:
+        current_year = str(datetime.now().year)  #we are saving the computers year in current_year
+        time_text = current_year + " " + time_text
+        time_pattern = "%Y " + time_pattern
+
+    #Read the text into a datetime object
+    parsed_time = datetime.strptime(time_text, time_pattern)    #strptime means string parse time (read text as time)
+
+    #If the log has a timezone offset (like +0100), convert it to UTC. If it has no timezone (like Debian auth or Apache error), assume it is already in UTC.
+    if parsed_time.tzinfo is not None:                          #tzinfo means timezone info
+        parsed_time = parsed_time.astimezone(timezone.utc)      #attach the local computer's timezone automatically
+
+    return parsed_time.strftime("%Y-%m-%d %H:%M:%S")            ##strftime means string format time (write time as text)
+
+
+
+#Used for Debian and Apache error because they log the error messages
+# Maps raw log words to ECS outcome values ("success", "failure", or "unknown")
+# left side: https://httpd.apache.org/docs/current/mod/core.html#loglevel - LogLevel Directive
+# right side: https://www.elastic.co/docs/reference/ecs/ecs-allowed-values-event-outcome - event.outcome only have 3 outputs from ECS
 OUTCOME_WORDS = {
-    "Accepted": "success",      # SSH: login accepted
-    "Failed": "failure",        # SSH: login failed
-    "error": "failure",         # Apache error log levels
+    "Accepted": "success",
+    "Failed": "failure",
+    "error": "failure",
     "crit": "failure",
     "alert": "failure",
     "emerg": "failure",
 }
 
-# The event  ->  the log type (the categories from the log types table)
-# Anything not in the list becomes "other"
-LOG_TYPES = {
-    "login": "authentication",
-    "session": "authentication",
-    "ssh_connection": "authentication",
-    "sudo": "privileged_activity",
-    "cron_session": "scheduled_tasks",
-    "http_request": "web_access",
-    "file_not_found": "web_access",
-    "access_denied": "authorization",
-    "service_event": "service_lifecycle",
-    "apache_message": "application",
-}
 
-
+# Used for Apache access logs because they give an interger value
 # Turns the result of a line into success, failure or unknown
 def create_outcome(result):
     # A web log gives a status code like 200 or 404
@@ -121,50 +113,25 @@ def create_outcome(result):
         if 500 <= status <= 599:        # 5. Server error responses
             return "failure"
         return "unknown"                # a number that is not a status code (for example 600 or 999)
-    # Words like Accepted, Failed or error. .get gives "unknown" if the word is not in the list.
+    
+    # If it is not a digit we should return from OUTCOME_WORDS - .get gives "unknown" if the word is not in the list.
     return OUTCOME_WORDS.get(result, "unknown")
 
 
-# format_name = the name of the format function, for example "common_log_format"
-# parsed      = the dictionary that the format function returned
+# Normalizes a parsed log dictionary into our common schema
+# format_name = name of the function from formats.py, parsed = dictionary returned by that format
 def normalize(format_name, parsed):
-    # The time text and the pattern are turned into a real time in UTC (log_time.py)
-    # when is a dictionary with timestamp, timezone and time_source
-    when = convert_time(parsed["time_text"], parsed["time_pattern"])
-
-    # parsed["..."] = a key EVERY format function must give (a missing key is an error)
-    # parsed.get("...", default) = a key that is only there if the line has the value.
-    # If the format function did not give it, we use the empty value (an empty text or 0).
     return {
-        # The three time fields come from log_time.py
-        "timestamp": when["timestamp"],
-        "timezone": when["timezone"],
-        "time_source": when["time_source"],
-        # source = the name of the format function that read the line
-        "source": format_name,
-        # The event gives the log type. An event that is not in LOG_TYPES becomes "other".
-        "log_type": LOG_TYPES.get(parsed["event"], "other"),
-        # These four are in every format function, so we can use [ ] without a default
-        "ip": parsed["ip"],
-        "username": parsed["username"],
-        "host": parsed["host"],
-        "event": parsed["event"],
-        # The result as written in the line gives success, failure or unknown
-        "outcome": create_outcome(parsed["result"]),
-        # These are only given by the formats that have them (for example method only by common_log_format)
-        "severity": parsed.get("severity", ""),
-        "port": parsed.get("port", 0),
-        "method": parsed.get("method", ""),
-        "path": parsed.get("path", ""),
-        "protocol": parsed.get("protocol", ""),
-        "status": parsed.get("status", 0),
-        "referer": parsed.get("referer", ""),
-        "user_agent": parsed.get("user_agent", ""),
-        "program": parsed.get("program", ""),
-        "pid": parsed.get("pid", 0),
-        "command": parsed.get("command", ""),
-        # message is in every format function
-        "message": parsed["message"],
-        # Everything else a format function wants to keep (a dictionary, saved as JSON text later)
-        "extra": parsed.get("extra", {}),
+        "timestamp": format_timestamp(parsed["time_text"], parsed["time_pattern"]),  # Converts raw time text into standard YYYY-MM-DD HH:MM:SS
+        "source": format_name,                                                       # Name of the format function that parsed the line
+        "log_type": LOG_TYPES.get(parsed["event"], "other"),                         # Maps the specific event to an ECS category (or "other")
+        "ip": parsed["ip"],                                                          # Client or source IP address
+        "username": parsed["username"],                                              # Username involved in the event 
+        "host": parsed["host"],                                                      # Hostname of the machine/server
+        "event": parsed["event"],                                                    # Specific action that occurred, "login" or "http_request"
+        "outcome": create_outcome(parsed["result"]),                                 # Translates status code or result word into success/failure/unknown
+        "method": parsed.get("method", ""),                                          # HTTP method (GET/POST) - defaults to "" if not a web log
+        "path": parsed.get("path", ""),                                              # Requested URL path - defaults to "" if not a web log
+        "status": parsed.get("status", 0),                                           # HTTP status code - defaults to 0 if not a web log
+        "message": parsed["message"],                                                # raw message string
     }

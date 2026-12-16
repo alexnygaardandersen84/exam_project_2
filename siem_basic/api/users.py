@@ -12,39 +12,52 @@ Roles:
   admin   can do the same. No endpoint is for admin only at the moment (see admin_access in auth.py)
 """
 
-# The roles a user can have. The role is saved in the table and in the login token.
+# Allowed roles for API users (stored in the database and inside the JWT token)
 ROLES = ["viewer", "admin"]
 
 
-# Returns True if the user was created, False if the username is already taken
+# Create a new user in the SQLite users table
+# Returns True if the user was created, or False if the username is already taken
 def add_user(username, password, role):
+    # Open a connection to database.db
     connection = connect()
+
     try:
-        # "with connection" saves the change if everything went well, and undoes it if there is an error
+        # Hash the password before saving (never store plain-text passwords)
+        password_hash = hash_password(password)
+        created_at = datetime.now(timezone.utc).isoformat()
+
+        # Use ? placeholders instead of f-strings to prevent SQL injection
         with connection:
-            # We save the HASH of the password, never the password itself.
-            # The ? are filled with the values, so the values are never pasted into the SQL (SQL injection).
-            # created = the time now in UTC, written as text
             connection.execute(
                 "INSERT INTO users (username, password_hash, role, created) VALUES (?, ?, ?, ?)",
-                (username, hash_password(password), role, datetime.now(timezone.utc).isoformat()))
+                (username, password_hash, role, created_at),
+            )
         return True
     except sqlite3.IntegrityError:
-        # The username column is UNIQUE, so SQLite refuses a second user with the same name
+        # The username column is UNIQUE, so SQLite raises an error if the name exists
         return False
     finally:
-        # finally runs both after return and after an error, so the connection is always closed
+        # Always close the database connection when finished
         connection.close()
 
 
-# Returns the user as a dict, or None if there is no user with that name
+# Look up a user by username and return a dictionary (or None if not found)
 def get_user(username):
+    # Open a connection to database.db
     connection = connect()
+
     try:
-        # fetchone() gives one row, or None if no row matches
-        row = connection.execute("SELECT username, password_hash, role FROM users WHERE username = ?",
-                                 (username,)).fetchone()
+        # fetchone() returns a single matching database row, or None if not found
+        row = connection.execute(
+            "SELECT username, password_hash, role FROM users WHERE username = ?",
+            (username,),
+        ).fetchone()
     finally:
+        # Always close the database connection when finished
         connection.close()
-    # dict(row) turns the row into a dictionary, so we can use user["role"]. No row = None.
-    return dict(row) if row else None
+
+    # Convert the SQLite row into a regular Python dictionary so we can use user["role"]
+    if row is None:
+        return None
+    return dict(row)

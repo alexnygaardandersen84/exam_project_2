@@ -16,25 +16,26 @@ Hashing of passwords. We never save the password itself, only the hash.
 """
 
 
-# Mixes the pepper into the password. We use HMAC for it. The result is always 64 characters,
-# because bcrypt can only use the first 72 bytes of what it gets.
+# Mix the secret PEPPER into the password using HMAC-SHA256 (always 64 chars, under bcrypt's 72-byte limit)
 def add_pepper(password):
-    # .encode() turns text into bytes, because hmac and bcrypt work with bytes
-    # hmac.new(key, message, hash) mixes the pepper (the key) and the password (the message) with SHA-256
-    # hexdigest() writes the result as 64 characters (letters and digits)
-    # The last .encode() turns that text into bytes again, so bcrypt can take it
-    return hmac.new(PEPPER.encode(), password.encode(), hashlib.sha256).hexdigest().encode()
+    peppered = hmac.new(
+        PEPPER.encode("utf-8"),
+        password.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return peppered.encode("utf-8")
 
 
-# Makes the hash that we save in the database
+# Create a salted bcrypt hash to store safely in the database
 def hash_password(password):
-    # gensalt makes a new random salt. rounds=12 = how slow (and how safe) the hash is
-    # hashpw gives bytes, and .decode() turns them into text so they can be saved in the database
-    return bcrypt.hashpw(add_pepper(password), bcrypt.gensalt(rounds=12)).decode()
+    salt = bcrypt.gensalt(rounds=12)
+    password_hash = bcrypt.hashpw(add_pepper(password), salt)
+    return password_hash.decode("utf-8")
 
 
-# Checks a password against the hash from the database. Gives True or False.
+# Check a typed password against the stored hash (returns True or False)
 def verify_password(password, stored_hash):
-    # checkpw reads the salt from the stored hash, hashes the password the same way and compares
-    # The stored hash is text in the database, so .encode() makes it bytes again
-    return bcrypt.checkpw(add_pepper(password), stored_hash.encode())
+    return bcrypt.checkpw(
+        add_pepper(password),
+        stored_hash.encode("utf-8"),
+    )
