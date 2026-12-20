@@ -68,12 +68,12 @@ def format_timestamp(time_text, time_pattern):
         time_text = current_year + " " + time_text
         time_pattern = "%Y " + time_pattern
 
-    #Read the text into a datetime object
+    # If the log has a timezone offset (like +0100), convert it to UTC.
+    # If it has no timezone (like Debian auth or Apache error), Python uses the computer's local timezone and converts to UTC.
     parsed_time = datetime.strptime(time_text, time_pattern)    #strptime means string parse time (read text as time)
 
-    #If the log has a timezone offset (like +0100), convert it to UTC. If it has no timezone (like Debian auth or Apache error), assume it is already in UTC.
-    if parsed_time.tzinfo is not None:                          #tzinfo means timezone info
-        parsed_time = parsed_time.astimezone(timezone.utc)      #attach the local computer's timezone automatically
+    # If the log has a timezone offset (like +0100), convert it to UTC.
+    parsed_time = parsed_time.astimezone(timezone.utc)      
 
     return parsed_time.strftime("%Y-%m-%d %H:%M:%S")            ##strftime means string format time (write time as text)
 

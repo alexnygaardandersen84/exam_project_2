@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from api.auth import make_token, viewer_access
+from api.auth import make_token, viewer_access, admin_access
 from api.passwords import verify_password
 from api.users import get_user
 from parsing.database import get_logs, save_logs
@@ -81,9 +81,10 @@ def login(data: Login, request: Request):
 
 
 # GET /logs : returns normalized logs from SQLite (requires a valid token)
+# Admin only
 @app.get("/logs")
 def logs(username: str = "", outcome: str = "", ip: str = "",
-         limit: int = 100, user=Depends(viewer_access)):
+         limit: int = 100, user=Depends(admin_access)):
     # Convert empty filter strings to None so get_logs() ignores them
     if username == "":
         username = None
